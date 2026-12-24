@@ -9,33 +9,8 @@ on:
     - cron: '0 8 * * 0'
 
 jobs:
-  test-buster-native:
-    name: Native APT install (Astra Linux 1.7 / Debian 10)
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Test native monodevelop install and uninstall in debian:buster
-        run: |
-          chmod +x install.sh
-          docker run --rm \
-            -v "${{ github.workspace }}:/work:ro" \
-            -w /work \
-            debian:buster \
-            bash -euo pipefail -c '
-              sed -i "s|http://deb.debian.org/debian|http://archive.debian.org/debian|g" /etc/apt/sources.list
-              sed -i "s|http://security.debian.org/debian-security|http://archive.debian.org/debian-security|g" /etc/apt/sources.list
-              echo "Acquire::Check-Valid-Until \"false\";" > /etc/apt/apt.conf.d/99no-check-valid-until
-
-              bash /work/install.sh
-              command -v monodevelop
-              mono --version | head -n1
-              bash /work/install.sh --uninstall
-            '
-
-  test-modern-distros:
-    name: Modern distros (${{ matrix.name }})
+  test-install:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -49,31 +24,35 @@ jobs:
             image: ubuntu:26.04
           - name: Astra Linux 1.8 (Debian 12)
             image: debian:bookworm
-          - name: Fedora Latest
-            image: fedora:latest
+          - name: Astra Linux 1.7 (Debian 10)
+            image: debian:buster
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify Mono, Flatpak and MonoDevelop flatpakref in ${{ matrix.name }}
+      - name: Test install.sh in ${{ matrix.name }}
         run: |
           chmod +x install.sh
-          docker run --rm --privileged \
+          docker run --rm \
             -v "${{ github.workspace }}:/work:ro" \
             -w /work \
             "${{ matrix.image }}" \
             bash -euo pipefail -c '
-              bash -n /work/install.sh
-              if bash /work/install.sh --flatpak; then
-                command -v monodevelop
-                command -v flatpak
-                mono --version | head -n1
-                bash /work/install.sh --uninstall
-              else
-                echo "::warning::Flatpak installation returned non-zero inside Docker (likely archived freedesktop 1.4 runtime). Checking dependencies & flatpakref reachability..."
-                command -v flatpak
-                command -v mono
-                curl -fsSI https://download.mono-project.com/repo/monodevelop.flatpakref | head -n1
+              if grep -qiE "VERSION_CODENAME=buster|buster/sid" /etc/os-release 2>/dev/null; then
+                sed -i "s|http://deb.debian.org/debian|http://archive.debian.org/debian|g" /etc/apt/sources.list
+                sed -i "s|http://security.debian.org/debian-security|http://archive.debian.org/debian-security|g" /etc/apt/sources.list
+                echo "Acquire::Check-Valid-Until \"false\";" > /etc/apt/apt.conf.d/99no-check-valid-until
               fi
+
+              echo "=== 1. Установка MonoDevelop ==="
+              bash /work/install.sh
+
+              echo "=== 2. Проверка команд ==="
+              command -v monodevelop
+              mono --version | head -n1
+
+              echo "=== 3. Проверка удаления ==="
+              bash /work/install.sh --uninstall
+              echo "ALL CHECKS PASSED"
             '
