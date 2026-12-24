@@ -37,6 +37,10 @@ run_root() {
   fi
 }
 
+has_candidate() {
+  apt-cache policy "$1" 2>/dev/null | grep -qE 'Candidate:[[:space:]]+[^(<]'
+}
+
 usage() {
   cat <<EOF
 Установщик MonoDevelop для Linux — https://github.com/${REPO_SLUG}
@@ -99,6 +103,10 @@ detect_repo_family() {
 install_isolated_bundle() {
   info "Установка системного Mono и GTK2, затем изолированная распаковка MonoDevelop в ${OPT_DIR}..."
 
+  # Убираем Mono repo на момент установки родных пакетов ОС
+  run_root rm -f "$LIST_PATH"
+  run_root apt-get update
+
   local base_pkgs=(
     curl ca-certificates python3 pkg-config
     mono-runtime mono-devel xterm
@@ -106,15 +114,24 @@ install_isolated_bundle() {
     shared-mime-info desktop-file-utils hicolor-icon-theme
   )
 
-  for opt_pkg in mono-complete mono-libraries libgtk2.0-0t64 libgtk2.0-0 libgdk-pixbuf-2.0-0 libgdk-pixbuf2.0-0 adwaita-icon-theme; do
-    if apt-cache show "$opt_pkg" >/dev/null 2>&1; then
+  if has_candidate mono-libraries; then
+    base_pkgs+=(mono-libraries)
+  elif has_candidate mono-complete; then
+    base_pkgs+=(mono-complete)
+  fi
+
+  if has_candidate libgtk2.0-0t64; then
+    base_pkgs+=(libgtk2.0-0t64)
+  elif has_candidate libgtk2.0-0; then
+    base_pkgs+=(libgtk2.0-0)
+  fi
+
+  for opt_pkg in libgdk-pixbuf-2.0-0 libgdk-pixbuf2.0-0 libgdk-pixbuf-xlib-2.0-0 adwaita-icon-theme; do
+    if has_candidate "$opt_pkg"; then
       base_pkgs+=("$opt_pkg")
     fi
   done
 
-  # Если mono-complete/mono-libraries в базовых репах конфликтуют, временно убираем Mono repo на момент установки системных пакетов
-  run_root rm -f "$LIST_PATH"
-  run_root apt-get update
   run_root env DEBIAN_FRONTEND=noninteractive apt-get install -y "${base_pkgs[@]}"
 
   local arch
@@ -127,7 +144,7 @@ install_isolated_bundle() {
   run_root mkdir -p "$OPT_DIR"
 
   python3 - "$arch" "$tmp_dir" <<'PYEOF'
-import gzip, os, re, subprocess, sys, urllib.request
+import gzip, os, subprocess, sys, urllib.request
 
 arch = sys.argv[1]
 tmp_dir = sys.argv[2]
@@ -141,7 +158,6 @@ SOURCES = [
     ("http://archive.ubuntu.com/ubuntu/", f"http://archive.ubuntu.com/ubuntu/dists/bionic-updates/universe/binary-{arch}/Packages.gz"),
 ]
 
-# Загружаем уже установленные пакеты и их Provides из системы
 installed = set()
 out = subprocess.check_output(["dpkg-query", "-W", "-f=${Package}\t${Provides}\t${Status}\n"], text=True)
 for line in out.splitlines():
@@ -154,7 +170,6 @@ for line in out.splitlines():
         if pname:
             installed.add(pname)
 
-# Загружаем индексы Packages.gz
 repo_pkgs = {}
 provides_map = {}
 
@@ -183,7 +198,6 @@ for base_url, idx_url in SOURCES:
         if not name or not filename:
             continue
         pkg["_url"] = base_url + filename
-        # Сохраняем самую первую (или приоритетную) версию
         if name not in repo_pkgs:
             repo_pkgs[name] = pkg
         for prov in pkg.get("Provides", "").split(","):
@@ -210,7 +224,6 @@ queue = ["monodevelop"]
 seen = set()
 to_download = []
 
-# Пакеты базовой системы, которые не нужно дублировать в /opt
 skip_system = {
     "libc6", "libc-bin", "libgcc1", "libgcc-s1", "libstdc++6",
     "zlib1g", "libglib2.0-0", "libgtk2.0-0", "libcairo2", "libpango-1.0-0",
@@ -234,7 +247,7 @@ while queue:
         continue
 
     real_name = pkg_name if pkg_name in repo_pkgs else provides_map.get(pkg_name)
-    if not real_name or real_name in seen and real_name != pkg_name:
+    if not real_name or (real_name in seen and real_name != pkg_name):
         continue
     if real_name in installed or real_name in skip_system:
         continue
@@ -245,7 +258,6 @@ while queue:
 
     deps_raw = ", ".join(filter(None, [info.get("Pre-Depends", ""), info.get("Depends", "")]))
     for alts in parse_deps(deps_raw):
-        # Если какая-то альтернатива уже установлена в системе — пропускаем всю группу
         if any((a in installed or a in skip_system) for a in alts):
             continue
         chosen = None
@@ -270,7 +282,6 @@ PYEOF
     run_root dpkg-deb -x "$deb" "$OPT_DIR"
   done
 
-  # Гарантируем правильный поиск libX11 / libgtk-x11 / libglade-2.0 / Mono GAC
   local multiarch_dir
   multiarch_dir=$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || echo "x86_64-linux-gnu")
 
@@ -286,7 +297,6 @@ exec mono "${OPT_DIR}/usr/lib/monodevelop/bin/MonoDevelop.exe" "\$@"
 EOF
   run_root chmod 0755 /usr/bin/monodevelop
 
-  # Копируем иконки и ярлык для меню приложений
   if [ -d "$OPT_DIR/usr/share/icons/hicolor" ]; then
     run_root cp -a "$OPT_DIR/usr/share/icons/hicolor/." /usr/share/icons/hicolor/ || true
   fi
