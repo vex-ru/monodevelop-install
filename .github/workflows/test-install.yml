@@ -31,7 +31,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Test install.sh in ${{ matrix.name }}
+      - name: Test install.sh and --uninstall in ${{ matrix.name }}
         run: |
           chmod +x install.sh
           docker run --rm \
@@ -48,11 +48,17 @@ jobs:
               echo "=== 1. Установка MonoDevelop ==="
               bash /work/install.sh
 
-              echo "=== 2. Проверка команд ==="
+              echo "=== 2. Проверка команд и бинарников ==="
               command -v monodevelop
               mono --version | head -n1
+              if [ -d /opt/monodevelop ]; then
+                test -f /opt/monodevelop/usr/lib/monodevelop/bin/MonoDevelop.exe
+              else
+                test -f /usr/lib/monodevelop/bin/MonoDevelop.exe
+              fi
 
               echo "=== 3. Проверка удаления ==="
               bash /work/install.sh --uninstall
+              test ! -e /opt/monodevelop
               echo "ALL CHECKS PASSED"
             '
